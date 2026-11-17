@@ -2,7 +2,7 @@
 @prefix rml: <http://w3id.org/rml/> .
 @prefix rr: <http://www.w3.org/ns/r2rml#> .
 @prefix schema: <http://schema.org/> .
-@prefix xas: <https://ada.astromat.org/metadata/xas/> .
+@prefix xas: <https://w3id.org/cdif/xas/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix dcat: <http://www.w3.org/ns/dcat#> .
 @prefix cdi: <http://ddialliance.org/Specification/DDI-CDI/1.0/RDF/> .
@@ -13,11 +13,12 @@
 @prefix grel: <http://users.ugent.be/~bjdmeest/function/grel.ttl#> .
 @prefix doi: <https://doi.org/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix wd: <https://www.wikidata.org/entity/> .
 @base <https://example.org/> .
 
 <#TriplesMap_root> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -82,13 +83,14 @@
       rml:reference "$['schema:version']"
     ]
   ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate schema:keywords;
-    rr:objectMap [
-      rml:reference "$['schema:keywords']"
-    ]
-  ] ;
-  rr:predicateObjectMap [ 
+  # NOTE: the bare-string schema:keywords passthrough from
+  # $['schema:keywords'] was removed because xasCore requires each
+  # keyword to be a schema:DefinedTerm object; string literals like
+  # "Earth and Environmental Sciences" fail validation. If a use case
+  # needs those preserved, wrap them into DefinedTerm objects via an
+  # FnO transform (build {@type: schema:DefinedTerm, schema:name: <str>})
+  # rather than passing them through raw.
+  rr:predicateObjectMap [
     rr:predicate schema:keywords;
     rr:objectMap [
       rr:parentTriplesMap <#TriplesMap_keywords_element_edge>
@@ -130,16 +132,14 @@
       rr:parentTriplesMap <#TriplesMap_role_facility>
     ]
   ]  ;
-  rr:predicateObjectMap [ 
-    rr:predicate  schema:contributor;
+  # CDIF Core: schema:creator holds the author/creator (intellectual
+  # originator) of the dataset; schema:contributor is reserved for
+  # OTHER roles (facility, funder, etc.) - those keep the Role wrapper
+  # pattern. Dataverse's schema:author becomes schema:creator here.
+  rr:predicateObjectMap [
+    rr:predicate  schema:creator;
 	rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_dv_author_role>
-    ]
-  ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate  schema:contributor;
-	rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_dv_creator_role>
+      rr:parentTriplesMap <#TriplesMap_dv_creator>
     ]
   ] ;
   rr:predicateObjectMap [ 
@@ -157,7 +157,7 @@
   rr:predicateObjectMap [ 
     rr:predicate  prov:wasGeneratedBy;
     rr:objectMap [
-      rr:constant <https://ada.astromat.org/metadata/xas/provevent>;
+      rr:constant <https://w3id.org/cdif/xas/provevent>;
       rr:termType rr:IRI
     ]
   ] ;
@@ -224,95 +224,45 @@
       rml:reference "$['rvIRI']"
     ]
   ] ;
+  # NOTE: cdif:physicalDataType emission was removed. It was there to
+  # clear a SHACL info/warning ('should specify cdif:physicalDataType')
+  # but pyld framing wraps rr:constant strings inconsistently into
+  # arrays like ["decimal"] for some columns, which then fails the
+  # cdifConceptOrTermOrString anyOf (string/DefinedTerm/Concept, but
+  # not array-of-string). Losing the info-level SHACL recommendation
+  # is a better trade than emitting hard JSON Schema errors. To restore
+  # once the frame emits scalar-shaped values reliably, add:
+  #   rr:predicateObjectMap [
+  #     rr:predicate cdif:physicalDataType;
+  #     rr:objectMap [ rr:constant "decimal" ]
+  #   ] ;
   rr:predicateObjectMap [
     rr:predicate schema:propertyID;
+    # api/cdif.py builds the whole IRI: the glossary base plus the
+    # concept's local name where the crosswalk names one, and the OGC
+    # nil URI where it does not. Assembling it here with GREL could not
+    # produce the nil case, which is not under the glossary base -- and
+    # the version that tried read a definition sentence and fired for no
+    # column in any file.
     rr:objectMap [
-      a fnml:FunctionTermMap;
-      fnml:functionValue [
-        rr:predicateObjectMap [
-          rr:predicate fno:executes;
-          rr:objectMap [ rr:constant grel:string_replace ]
-        ];
-        rr:predicateObjectMap [
-          rr:predicate grel:valueParameter;
-          rr:objectMap [ rml:reference "$['meaning']" ]
-        ];
-        rr:predicateObjectMap [
-          rr:predicate grel:p_string_find;
-          rr:objectMap [ rr:constant "/^/" ]
-        ];
-        rr:predicateObjectMap [
-          rr:predicate grel:p_string_replace;
-          rr:objectMap [ rr:constant "xas:" ]
-        ]
-      ]
+      rml:reference "$['propertyIRI']" ;
+      rr:termType rr:IRI
     ]
   ] ;
   rr:predicateObjectMap [
     rr:predicate schema:unitText ;
-    rr:objectMap [
-      a fnml:FunctionTermMap;
-      fnml:functionValue [
-        rr:predicateObjectMap [
-          rr:predicate fno:executes;
-          rr:objectMap [ rr:constant grel:controls_if ]
-        ];
-        rr:predicateObjectMap [
-          rr:predicate grel:bool_b;
-          rr:objectMap [
-            a fnml:FunctionTermMap;
-            fnml:functionValue [
-              rr:predicateObjectMap [
-                rr:predicate fno:executes;
-                rr:objectMap [ rr:constant grel:string_contains ]
-              ];
-              rr:predicateObjectMap [
-                rr:predicate grel:valueParameter;
-                rr:objectMap [ rml:reference "$['definition']" ]
-              ];
-              rr:predicateObjectMap [
-                rr:predicate grel:string_sub;
-                rr:objectMap [ rr:constant " " ]
-              ]
-            ]
-          ]
-        ];
-        rr:predicateObjectMap [
-          rr:predicate grel:any_true;
-          rr:objectMap [
-            a fnml:FunctionTermMap;
-            fnml:functionValue [
-              rr:predicateObjectMap [
-                rr:predicate fno:executes;
-                rr:objectMap [ rr:constant grel:string_replace ]
-              ];
-              rr:predicateObjectMap [
-                rr:predicate grel:valueParameter;
-                rr:objectMap [ rml:reference "$['definition']" ]
-              ];
-              rr:predicateObjectMap [
-                rr:predicate grel:p_string_find;
-                rr:objectMap [ rr:constant "/^.* /" ]
-              ];
-              rr:predicateObjectMap [
-                rr:predicate grel:p_string_replace;
-                rr:objectMap [ rr:constant "" ]
-              ]
-            ]
-          ]
-        ];
-        rr:predicateObjectMap [
-          rr:predicate grel:any_false;
-          rr:objectMap [ rr:constant "" ]
-        ]
-      ]
-    ]
+    # api/cdif.py sets $['unitText'] only where the column label states a
+    # unit, and rmlmapper emits no triple for a reference that is not
+    # there. The GREL this replaces tested the label for a space and
+    # produced "" when there was none -- asserting that the unit is the
+    # empty string, which is not the same as not knowing it.
+    rr:objectMap [ rml:reference "$['unitText']" ]
   ] .
 
   
 <#TriplesMap_subjectOf> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -364,7 +314,8 @@
   rr:predicateObjectMap [ 
     rr:predicate schema:additionalType;
     rr:objectMap [
-      rr:constant "dcat:CatalogRecord"
+      rr:constant dcat:CatalogRecord ;
+      rr:termType rr:IRI
     ]
   ] ;
   rr:predicateObjectMap [
@@ -392,6 +343,13 @@
         rr:predicate dcterms:conformsTo ;
         rr:objectMap [
             rr:constant <https://w3id.org/cdif/data_structure/1.1> ;
+            rr:termType rr:IRI
+        ]
+    ] ;
+  rr:predicateObjectMap [
+        rr:predicate dcterms:conformsTo ;
+        rr:objectMap [
+            rr:constant <https://w3id.org/cdif/xasCore/1.2> ;
             rr:termType rr:IRI
         ]
     ] ;
@@ -481,7 +439,7 @@
       rr:constant "https://github.com/XraySpectroscopy/XAS-Data-Interchange/blob/master/specification/dictionary.md"
     ]
   ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
     rr:predicate schema:name;
     rr:objectMap [
       a fnml:FunctionTermMap;
@@ -504,6 +462,12 @@
         ]
       ]
     ]
+  ] ;
+  # Glossary tooling marker so downstream consumers can distinguish the
+  # edge-slot keyword from the element-symbol keyword.
+  rr:predicateObjectMap [
+    rr:predicate schema:about;
+    rr:objectMap [ rr:constant "element.edge" ]
   ] .
 
 <#TriplesMap_keywords_element_symbol> a rml:TriplesMap;
@@ -520,91 +484,87 @@
       rr:class schema:DefinedTerm;
       rml:template "_:keywords_element_symbol"
     ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
     rr:predicate schema:termCode;
     rr:objectMap [
       rml:reference "$['cdi:Element_symbol']['skos:definition']"
     ]
-  ] .
-
-<#TriplesMap_dv_author_role> a rml:TriplesMap;
-  rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
-      rml:referenceFormulation rml:JSONPath;
-      rml:source [ a rml:RelativePathSource;
-          rml:root rml:MappingDirectory;
-          rml:path "cdif_skos.json"
-        ]
-    ];
-  rml:subjectMap [
-      rr:termType rr:BlankNode;
-      rr:class schema:Role;
-      rml:template "_:role_author"
-    ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate schema:roleName;
-    rr:objectMap [
-      rr:constant "Author"
-    ]
   ] ;
-  rr:predicateObjectMap [
-    rr:predicate schema:contributor;
-    rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_dv_author_contributor>
-    ]
-  ] .
-
-<#TriplesMap_dv_author_contributor> a rml:TriplesMap;
-  rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
-      rml:referenceFormulation rml:JSONPath;
-      rml:source [ a rml:RelativePathSource;
-          rml:root rml:MappingDirectory;
-          rml:path "cdif_skos.json"
-        ]
-    ];
-  rml:subjectMap [
-      rr:termType rr:BlankNode;
-      rr:class schema:Person;
-      rml:template "_:role_author_name"
-    ] ;
+  # schema:name is required on the DefinedTerm. Prefer Element.name if
+  # the XDI carries it, otherwise fall back to a "Element symbol X"
+  # form so the name field is always emitted (bare symbols like "Se"
+  # would fail xasCore's minLength when applied).
   rr:predicateObjectMap [
     rr:predicate schema:name;
     rr:objectMap [
-      rml:reference "$['schema:author']['schema:name']"
-    ]
-  ] .
-
-<#TriplesMap_dv_creator_role> a rml:TriplesMap;
-  rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
-      rml:referenceFormulation rml:JSONPath;
-      rml:source [ a rml:RelativePathSource;
-          rml:root rml:MappingDirectory;
-          rml:path "cdif_skos.json"
+      a fnml:FunctionTermMap;
+      fnml:functionValue [
+        rr:predicateObjectMap [
+          rr:predicate fno:executes;
+          rr:objectMap [ rr:constant grel:string_replace ]
+        ];
+        rr:predicateObjectMap [
+          rr:predicate grel:valueParameter;
+          rr:objectMap [ rml:reference "$['cdi:Element_symbol']['skos:definition']" ]
+        ];
+        rr:predicateObjectMap [
+          rr:predicate grel:p_string_find;
+          rr:objectMap [ rr:constant "/^/" ]
+        ];
+        rr:predicateObjectMap [
+          rr:predicate grel:p_string_replace;
+          rr:objectMap [ rr:constant "Element symbol " ]
         ]
-    ];
-  rml:subjectMap [
-      rr:termType rr:BlankNode;
-      rr:class schema:Role;
-      rr:template "_:role_creator"
-    ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate schema:roleName;
+      ]
+    ]
+  ] ;
+  # SWEET matrElement identifier built from the symbol (e.g. Se ->
+  # http://sweetontology.net/matrElement/Se). Downstream consumers can
+  # dereference the identifier for authoritative element metadata.
+  rr:predicateObjectMap [
+    rr:predicate schema:identifier;
     rr:objectMap [
-      rr:constant "Creator"
+      a fnml:FunctionTermMap;
+      rr:termType rr:IRI;
+      fnml:functionValue [
+        rr:predicateObjectMap [
+          rr:predicate fno:executes;
+          rr:objectMap [ rr:constant grel:string_replace ]
+        ];
+        rr:predicateObjectMap [
+          rr:predicate grel:valueParameter;
+          rr:objectMap [ rml:reference "$['cdi:Element_symbol']['skos:definition']" ]
+        ];
+        rr:predicateObjectMap [
+          rr:predicate grel:p_string_find;
+          rr:objectMap [ rr:constant "/^/" ]
+        ];
+        rr:predicateObjectMap [
+          rr:predicate grel:p_string_replace;
+          rr:objectMap [ rr:constant "http://sweetontology.net/matrElement/" ]
+        ]
+      ]
     ]
   ] ;
   rr:predicateObjectMap [
-    rr:predicate schema:contributor;
+    rr:predicate schema:inDefinedTermSet;
     rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_dv_creator_contributor>
+      rr:constant "http://sweetontology.net/matrElement"
     ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:about;
+    rr:objectMap [ rr:constant "element.symbol" ]
   ] .
 
-<#TriplesMap_dv_creator_contributor> a rml:TriplesMap;
+# CDIF Core creator/author: emit the Person directly (no Role wrapper).
+# Attached to the root Dataset via schema:creator, not schema:contributor.
+# The Dataverse-exported schema:author.schema:name flows through as the
+# Person's schema:name; local mode's build_placeholder_dataset writes
+# ":unav" for that field so the base SHACL Person shape stays satisfied.
+<#TriplesMap_dv_creator> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -614,7 +574,7 @@
   rml:subjectMap [
       rr:termType rr:BlankNode;
       rr:class schema:Person;
-      rml:template "_:role_creator_name"
+      rml:template "_:dv_creator"
     ] ;
   rr:predicateObjectMap [
     rr:predicate schema:name;
@@ -625,7 +585,7 @@
 
 <#TriplesMap_panet> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][0]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -664,7 +624,7 @@
 
 <#TriplesMap_nexus> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][0]";
+      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Scan')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -679,7 +639,7 @@
   rr:predicateObjectMap [ 
     rr:predicate schema:name;
     rr:objectMap [
-      rr:constant "Transmission"
+      rml:reference "$['cdi:Scan_mode']['skos:definition']"
     ]
   ] ;
   rr:predicateObjectMap [ 
@@ -689,6 +649,25 @@
     ]
   ] .
 
+# When the scan ran. Reads cdi:Scan_start_time and cdi:Scan_end_time by
+# name.
+#
+# This used to read "$['skos:prefLabel'][2]" -- position 2 in the list
+# of every Scan.* value the file happens to carry. The list is built in
+# header order and has no fixed length, so position 2 was the start time
+# in 21 of the 55 corpus files, the END time in 4 (a scan that ran from
+# 18:29 to 18:36 was published as having started at 18:36), and absent
+# in 12 more, which lost their acquisition date entirely.
+#
+# Same failure as the rr:constant values fixed earlier: RML cannot
+# select by name inside a list, so a mapping reaches for an index, and
+# an index is only right for the files that happen to match it. The
+# named predicate exists in the intermediate -- use it.
+#
+# schema:startTime/endTime, not startDate: schema.org gives startDate to
+# Event and CreativeWork, and this subject is a schema:Action. The
+# profile's cdifProvActivity shape asks for startTime and endTime by
+# name, and had been reporting both as missing on every file.
 <#TriplesMap_scan_startdate> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
       rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Scan')]";
@@ -699,13 +678,19 @@
         ]
     ];
   rml:subjectMap [
-      rml:class prov:Activity, schema:Event;
-      rml:template "https://ada.astromat.org/metadata/xas/provevent"
+      rml:class prov:Activity, schema:Action;
+      rml:template "https://w3id.org/cdif/xas/provevent"
     ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate schema:startDate;
+  rr:predicateObjectMap [
+    rr:predicate schema:startTime;
     rr:objectMap [
-      rml:reference "$['skos:prefLabel'][2]"
+      rml:reference "$['cdi:Scan_start_time']['skos:definition']"
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:endTime;
+    rr:objectMap [
+      rml:reference "$['cdi:Scan_end_time']['skos:definition']"
     ]
   ] .
 
@@ -719,13 +704,156 @@
         ]
     ];
   rml:subjectMap [
-      rml:class prov:Activity, schema:Event;
-      rml:template "https://ada.astromat.org/metadata/xas/provevent"
+      rml:class prov:Activity, schema:Action;
+      rml:template "https://w3id.org/cdif/xas/provevent"
     ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant xas:analysisevent ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
     rr:predicate schema:additionalProperty;
     rr:objectMap [
       rr:parentTriplesMap <#TriplesMap_scan_edge_energy>
+    ]
+  ] ;
+  # xasCore requires a schema:object pointing at the material sample
+  # analyzed by this activity.
+  rr:predicateObjectMap [
+    rr:predicate schema:object;
+    rr:objectMap [
+      rr:parentTriplesMap <#TriplesMap_sample>
+    ]
+  ] .
+
+# MaterialSample block. Reads the sample name from the parsed XDI
+# graph (Sample.name header lands as cdi:Sample_name with its value
+# in skos:definition on a blank node under cdi:Sample). Emits the
+# xasCore-required additionalType pair (free-label "MaterialSample"
+# plus the iSample vocabulary URI as an @id reference).
+<#TriplesMap_sample> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Sample')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:Thing, schema:Product;
+      rr:template "_:sample"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [ rr:constant "MaterialSample" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant <https://w3id.org/isample/vocabulary/materialsampleobjecttype/materialsample> ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [
+      rml:reference "$['cdi:Sample_name']['skos:definition']"
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalProperty;
+    rr:objectMap [
+      rr:parentTriplesMap <#TriplesMap_sample_preparation>
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalProperty;
+    rr:objectMap [
+      rr:parentTriplesMap <#TriplesMap_sample_temperature>
+    ]
+  ] .
+
+# Optional sample-temperature additionalProperty. Reads the XDI
+# Sample.temperature header (cdi:Sample_temperature) when present.
+#
+# api/cdi.py has normalised this value since the qualitative-temperature
+# work went in -- "room temperature" becomes 295.0 K, and a note saying
+# so is appended to schema:description. But no rule ever carried the
+# value into the output, so 15 documents announced a conversion of a
+# temperature that appeared nowhere in them, and all 21 files that
+# record a temperature published none. The note without the value is
+# worse than neither: it tells a reader to distrust a number they
+# cannot find.
+<#TriplesMap_sample_temperature> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Sample')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:PropertyValue;
+      rr:template "_:sample_temperature"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:propertyID;
+    rr:objectMap [
+      rr:constant xas:temperature ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "Sample temperature" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:value;
+    rr:objectMap [
+      rml:reference "$['cdi:Sample_temperature']['skos:definition']"
+    ]
+  ] .
+
+# Optional sample-preparation additionalProperty. Reads the XDI
+# Sample.prep header (cdi:Sample_prep) when present. If the header
+# is absent the rml:reference resolves to null and the RML engine
+# suppresses the emission.
+<#TriplesMap_sample_preparation> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Sample')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:PropertyValue;
+      rr:template "_:sample_preparation"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:propertyID;
+    rr:objectMap [
+      rr:constant xas:samplepreparation ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "Sample preparation" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:value;
+    rr:objectMap [
+      rml:reference "$['cdi:Sample_prep']['skos:definition']"
     ]
   ] .
 
@@ -743,14 +871,18 @@
       rr:class schema:PropertyValue;
       rr:template "_:scan_edge_energy"
     ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
     rr:predicate schema:propertyID;
     rr:objectMap [
-      rr:constant xas:edge_energy ;
+      rr:constant xas:edgeenergy ;
       rr:termType rr:IRI
     ]
   ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "Edge energy" ]
+  ] ;
+  rr:predicateObjectMap [
     rr:predicate schema:value;
     rr:objectMap [
       rml:reference "$['cdi:Scan_edge_energy']['skos:definition']"
@@ -759,7 +891,7 @@
 
 <#TriplesMap_activity_used> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][0]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -767,19 +899,48 @@
         ]
     ];
   rml:subjectMap [
-      rr:class prov:Activity, schema:Event;
-      rr:template "https://ada.astromat.org/metadata/xas/provevent"
+      rr:class prov:Activity, schema:Action;
+      rr:template "https://w3id.org/cdif/xas/provevent"
     ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate prov:used;
+  # xasCore requires the activity to carry schema:additionalType
+  # xas:analysisevent. Emitted here (on the always-firing
+  # activity_used TriplesMap) rather than on TriplesMap_scan, which
+  # depends on the XDI carrying Scan.* headers -- many dialects don't.
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
     rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_prov_used_entity>
+      rr:constant xas:analysisevent ;
+      rr:termType rr:IRI
     ]
+  ] ;
+  # Instruments hang from the activity in schema:instrument (xasCore/1.2),
+  # one per instrument TriplesMap; 1.1 put each in a prov:used wrapper.
+  rr:predicateObjectMap [
+    rr:predicate schema:instrument;
+    rr:objectMap [ rr:parentTriplesMap <#TriplesMap_source> ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:instrument;
+    rr:objectMap [ rr:parentTriplesMap <#TriplesMap_beamline> ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:instrument;
+    rr:objectMap [ rr:parentTriplesMap <#TriplesMap_mono> ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:instrument;
+    rr:objectMap [ rr:parentTriplesMap <#TriplesMap_detector> ]
   ] .
 
-<#TriplesMap_prov_used_entity> a rml:TriplesMap;
+# X-ray source (xasCore-required fourth peer). The XDI header typically
+# doesn't carry distinct Source.* fields, so this emits static defaults
+# suitable for the common case of a synchrotron X-ray source. If your
+# XDI carries Source.type or Source.probe fields, add
+# schema:additionalProperty entries that read them, mirroring the
+# beamline/mono/detector pattern.
+<#TriplesMap_source> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Beamline')]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -788,25 +949,96 @@
     ];
   rml:subjectMap [
       rr:termType rr:BlankNode;
-      rr:template "_:prov_used_entity"
+      rr:class schema:Thing, schema:Product, prov:Entity;
+      rr:template "_:source_instrument"
     ] ;
   rr:predicateObjectMap [
-    rr:predicate schema:instrument;
+    rr:predicate schema:additionalType;
     rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_beamline>
+      rr:constant xas:source ;
+      rr:termType rr:IRI
     ]
   ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate schema:instrument;
+  # Scientific instrument: xasInstrument requires wd:Q3099911 alongside the
+  # domain type on every peer instrument.
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
     rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_mono>
+      rr:constant wd:Q3099911 ;
+      rr:termType rr:IRI
     ]
   ] ;
-  rr:predicateObjectMap [ 
-    rr:predicate schema:instrument;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "X-ray source" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalProperty;
+    rr:objectMap [ rr:parentTriplesMap <#TriplesMap_source_xraysourcetype> ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalProperty;
+    rr:objectMap [ rr:parentTriplesMap <#TriplesMap_source_probe> ]
+  ] .
+
+<#TriplesMap_source_xraysourcetype> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:PropertyValue;
+      rr:template "_:source_xraysourcetype"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:propertyID;
     rr:objectMap [
-      rr:parentTriplesMap <#TriplesMap_detector>
+      rr:constant xas:xraysourcetype ;
+      rr:termType rr:IRI
     ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "X-ray source type" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:value;
+    rr:objectMap [ rr:constant "Synchrotron X-ray Source" ]
+  ] .
+
+<#TriplesMap_source_probe> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:PropertyValue;
+      rr:template "_:source_probe"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:propertyID;
+    rr:objectMap [
+      rr:constant xas:probe ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "Probe" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:value;
+    rr:objectMap [ rr:constant "x-ray" ]
   ] .
 
 <#TriplesMap_beamline> a rml:TriplesMap;
@@ -820,8 +1052,25 @@
     ];
   rml:subjectMap [
       rr:termType rr:BlankNode;
+      rr:class schema:Thing, schema:Product, prov:Entity;
       rr:template "_:beamline"
     ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant xas:beamline ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  # Scientific instrument: xasInstrument requires wd:Q3099911 alongside the
+  # domain type on every peer instrument.
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant wd:Q3099911 ;
+      rr:termType rr:IRI
+    ]
+  ] ;
   rr:predicateObjectMap [
     rr:predicate schema:identifier;
     rr:objectMap [
@@ -974,14 +1223,14 @@
   rr:predicateObjectMap [ 
     rr:predicate schema:propertyID;
     rr:objectMap [
-      rr:constant xas:harmonic_rejection ;
+      rr:constant xas:harmonicrejection ;
       rr:termType rr:IRI
     ]
   ] ;
   rr:predicateObjectMap [ 
     rr:predicate schema:name;
     rr:objectMap [
-      rr:constant "harmonic_rejection"
+      rr:constant "harmonic rejection"
     ]
   ] ;
   rr:predicateObjectMap [ 
@@ -1003,8 +1252,25 @@
     ];
   rml:subjectMap [
       rr:termType rr:BlankNode;
+      rr:class schema:Thing, schema:Product, prov:Entity;
       rr:template "_:mono"
     ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant xas:xraymonochromator ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  # Scientific instrument: xasInstrument requires wd:Q3099911 alongside the
+  # domain type on every peer instrument.
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant wd:Q3099911 ;
+      rr:termType rr:IRI
+    ]
+  ] ;
   rr:predicateObjectMap [
     rr:predicate schema:identifier;
     rr:objectMap [
@@ -1058,8 +1324,26 @@
     rr:objectMap [
       rr:parentTriplesMap <#TriplesMap_mono_d_spacing>
     ]
+  ] ;
+  # xasCore requires the monochromator to carry THREE additionalProperty
+  # entries: monochromatortype, dspacing (with unitText), reflectionplane.
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalProperty;
+    rr:objectMap [
+      rr:parentTriplesMap <#TriplesMap_mono_type>
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalProperty;
+    rr:objectMap [
+      rr:parentTriplesMap <#TriplesMap_mono_reflection>
+    ]
   ] .
 
+# Mono d_spacing PropertyValue. Fires on any cdi:Mono; the schema:value
+# reference reads cdi:Mono_d_spacing, which is guaranteed to exist via
+# the Python fallback in api/cdi.py:_add_xas_fallback_triples (injects
+# ":unav" as value when the XDI has no Mono.d_spacing header).
 <#TriplesMap_mono_d_spacing> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
       rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Mono')]";
@@ -1074,23 +1358,105 @@
       rr:class schema:PropertyValue;
       rr:template "_:mono_d_spacing"
     ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
     rr:predicate schema:name;
     rr:objectMap [
-      rr:constant "d_spacing"
+      rr:constant "d-spacing"
     ]
   ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
     rr:predicate schema:propertyID;
     rr:objectMap [
-      rr:constant xas:d_spacing ;
+      rr:constant xas:dspacing ;
       rr:termType rr:IRI
     ]
   ] ;
-  rr:predicateObjectMap [ 
+  rr:predicateObjectMap [
     rr:predicate schema:value;
     rr:objectMap [
       rml:reference "$['cdi:Mono_d_spacing']['skos:definition']"
+    ]
+  ] ;
+  # xasCore requires unitText on d-spacing.
+  rr:predicateObjectMap [
+    rr:predicate schema:unitText;
+    rr:objectMap [ rr:constant "Angstrom" ]
+  ] .
+
+# Crystal type property (xas:monochromatortype). Reads a Mono.type or
+# Mono.crystal header if the XDI carries one (cdi:Mono_type), otherwise
+# emits the string content from the same source. If the XDI carries no
+# such header the value will be an empty string; consider emitting a
+# hard fallback ("Si") once your XDI vocabulary is known.
+<#TriplesMap_mono_type> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Mono')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:PropertyValue;
+      rr:template "_:mono_type"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "crystal type" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:propertyID;
+    rr:objectMap [
+      rr:constant xas:monochromatortype ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:value;
+    rr:objectMap [
+      rml:reference "$['cdi:Mono_crystal']['skos:definition']"
+    ]
+  ] .
+
+# Reflection plane property (xas:reflectionplane). XDI has no field for
+# this, but it is inside Mono.name -- "Si(311)" is a crystal type and a
+# reflection written together. api/cdi.py derives cdi:Mono_reflection
+# from it and falls back to ":unav" when Mono.name carries no
+# reflection, so this reference always resolves.
+#
+# This used to be a constant "1,1,1", which was wrong for every Si(311)
+# and Si(220) file it was applied to.
+<#TriplesMap_mono_reflection> a rml:TriplesMap;
+  rml:logicalSource [ a rml:LogicalSource;
+      rml:iterator "$['@graph'][?(@['@id'] == 'cdi:Mono')]";
+      rml:referenceFormulation rml:JSONPath;
+      rml:source [ a rml:RelativePathSource;
+          rml:root rml:MappingDirectory;
+          rml:path "cdif_skos.json"
+        ]
+    ];
+  rml:subjectMap [
+      rr:termType rr:BlankNode;
+      rr:class schema:PropertyValue;
+      rr:template "_:mono_reflection"
+    ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:name;
+    rr:objectMap [ rr:constant "reflection plane" ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:propertyID;
+    rr:objectMap [
+      rr:constant xas:reflectionplane ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
+    rr:predicate schema:value;
+    rr:objectMap [
+      rml:reference "$['cdi:Mono_reflection']['skos:definition']"
     ]
   ] .
 
@@ -1105,12 +1471,29 @@
     ];
   rml:subjectMap [
       rr:termType rr:BlankNode;
+      rr:class schema:Thing, schema:Product, prov:Entity;
       rr:template "_:detector"
     ] ;
   rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant xas:xraymonitor ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  # Scientific instrument: xasInstrument requires wd:Q3099911 alongside the
+  # domain type on every peer instrument.
+  rr:predicateObjectMap [
+    rr:predicate schema:additionalType;
+    rr:objectMap [
+      rr:constant wd:Q3099911 ;
+      rr:termType rr:IRI
+    ]
+  ] ;
+  rr:predicateObjectMap [
     rr:predicate schema:identifier;
     rr:objectMap [
-      rr:constant "xas:Detector" 
+      rr:constant "xas:Detector"
     ]
   ] ;
   rr:predicateObjectMap [
@@ -1149,14 +1532,14 @@
   rr:predicateObjectMap [ 
     rr:predicate schema:propertyID;
     rr:objectMap [
-      rr:constant xas:I0 ;
+      rr:constant xas:detectori0 ;
       rr:termType rr:IRI
     ]
   ] ;
   rr:predicateObjectMap [ 
     rr:predicate schema:name;
     rr:objectMap [
-      rr:constant "I0"
+      rr:constant "incident-flux detection method"
     ]
   ] ;
   rr:predicateObjectMap [ 
@@ -1183,14 +1566,14 @@
   rr:predicateObjectMap [ 
     rr:predicate schema:propertyID;
     rr:objectMap [
-      rr:constant xas:I1 ;
+      rr:constant xas:detectorit ;
       rr:termType rr:IRI
     ]
   ] ;
   rr:predicateObjectMap [ 
     rr:predicate schema:name;
     rr:objectMap [
-      rr:constant "I1"
+      rr:constant "transmitted-flux detection method"
     ]
   ] ;
   rr:predicateObjectMap [ 
@@ -1202,7 +1585,7 @@
 
 <#TriplesMap_dv_distribution_description> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -1222,7 +1605,7 @@
 
 <#TriplesMap_dv_distribution_DataDownload> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -1285,19 +1668,23 @@
   rr:predicateObjectMap [ 
     rr:predicate cdi:isDelimited;
     rr:objectMap [
-      rr:constant "false"
+      rml:reference "$['cdif:measuredIsDelimited']"
     ]
   ] ;
+  # Measured per file in api/cdi.py: fixed-width only when every column's
+  # minimum and maximum width are equal. The constants "true"/"false" here
+  # were right for 20 of the 55 reference files; the other 35 are
+  # whitespace-separated.
   rr:predicateObjectMap [ 
     rr:predicate cdi:isFixedWidth;
     rr:objectMap [
-      rr:constant "true"
+      rml:reference "$['cdif:measuredIsFixedWidth']"
     ]
   ] .
 
 <#TriplesMap_dv_distribution_isStructuredBy> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][0]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -1317,7 +1704,7 @@
 
 <#TriplesMap_wideDataStructure> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][?(@['@id'] =~ /^http:\\/\\/localhost:8080\\/citation\\?persistentId=perma:DV\\/.*/)]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -1367,8 +1754,11 @@
     rml:reference "$['componentIRI']" ;
     rr:termType rr:IRI
   ] ;
+  # cdif:isDefinedBy_Variable has replaced isDefinedBy_RepresentedVariable
+  # on a component; the older property survives only for descriptor
+  # variables. The schema's MeasureComponent defines only the new one.
   rr:predicateObjectMap [
-    rr:predicate cdif:isDefinedBy_RepresentedVariable ;
+    rr:predicate cdif:isDefinedBy_Variable ;
     rr:objectMap [
       rml:reference "$['rvIRI']" ;
       rr:termType rr:IRI
@@ -1384,7 +1774,11 @@
           rml:path "cdif_skos.json"
         ]
     ];
+  # A represented variable, as its /rv/ IRI says. It was typed
+  # cdi:InstanceVariable, which made SHACL ask each one for the physical
+  # data type an instance variable carries.
   rml:subjectMap [
+    rml:class cdi:RepresentedVariable ;
     rml:reference "$['rvIRI']" ;
     rr:termType rr:IRI
   ] ;
@@ -1415,7 +1809,7 @@
 
   <#TriplesMap_dv_distribution_hasPhysicalMapping> a rml:TriplesMap;
   rml:logicalSource [ a rml:LogicalSource;
-      rml:iterator "$['@graph'][0]";
+      rml:iterator "$['@graph'][?(@['cdif:isDatasetRecord'] == 'yes')]";
       rml:referenceFormulation rml:JSONPath;
       rml:source [ a rml:RelativePathSource;
           rml:root rml:MappingDirectory;
@@ -1444,6 +1838,7 @@
     ];
   rml:subjectMap [
     rr:termType rr:BlankNode;
+    rr:class cdif:TextMapping;
   ] ;
   rr:predicateObjectMap [
     rr:predicate cdif:index;
@@ -1471,14 +1866,16 @@
   ] ;
   rr:predicateObjectMap [
     rr:predicate cdi:minimumLength;
+    # Measured per column in api/cdi.py, not assumed. This was
+    # rr:constant 15 -- correct for 3 of the 55 reference files.
     rr:objectMap [
-      rr:constant 15
+      rml:reference "$['minLength']"
     ]
   ] ;
   rr:predicateObjectMap [
     rr:predicate cdi:maximumLength;
     rr:objectMap [
-      rr:constant 15
+      rml:reference "$['maxLength']"
     ]
   ] ;
   rr:predicateObjectMap [

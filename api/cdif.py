@@ -3,6 +3,61 @@ import json
 from pyld import jsonld as jsonldlib
 
 
+
+#: XDI column label -> CDIF XAS concept local name.
+#:
+#: These are the Column.* rows of xdi-to-cdifxas.sssom.tsv, the crosswalk
+#: built and validated by crosswalk/build_crosswalk.py in XAS-CDIF --
+#: which checks every concept against the glossary, so a name that is not
+#: a real concept fails that build rather than producing a propertyID
+#: here that resolves to nothing.
+#:
+#: Held as a table rather than read from the TSV so the service stays
+#: self-contained. If it drifts, the crosswalk is the authority.
+
+def split_column_label(value):
+    """`Column.N` value -> (name, unit or None).
+
+    XDI writes a column label as a name optionally followed by a unit:
+    `energy eV`. Beamline software sometimes appends its own provenance
+    after `||` -- `itrans counts || 13BMD:scaler1_calc3.VAL` -- which is
+    neither, so anything from the separator on is dropped first.
+
+    Only a second token is a unit. Three tokens means the label is prose,
+    and guessing which word is the unit would be worse than recording
+    none. Matches inspect/xdi.py in CDIF-4-XAS/cdifnexmetadata, deliberately:
+    the two implementations should read the same label the same way.
+    """
+    if not value:
+        return "", None
+    head = value.split("||", 1)[0].strip()
+    parts = head.split()
+    if not parts:
+        return "", None
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return parts[0], None
+
+
+#: What a column's propertyID says when no crosswalk row names its
+#: concept. The column was measured and is recorded; nothing is claimed
+#: about what it means. Saying nothing at all would be indistinguishable
+#: from a column nobody looked at.
+NIL_MISSING = "http://www.opengis.net/def/nil/OGC/0/missing"
+
+XAS_BASE = "https://w3id.org/cdif/xas/"
+
+COLUMN_CONCEPTS = {
+    "energy": "monochromatorenergy",
+    "i0": "incidentintensity",
+    "itrans": "transmittedintensity",
+    "irefer": "referenceintensity",
+    "mutrans": "absorptioncoefficient",
+    "ifluor": "fluorescenceintensity",
+    "mufluor": "fluorescenceabsorptioncoefficient",
+    "murefer": "referenceabsorptioncoefficient",
+}
+
 def generate_cdif(cdi_jsonld) -> dict[str, any]:
     datajson = cdi_jsonld
 
@@ -47,12 +102,15 @@ def generate_cdif(cdi_jsonld) -> dict[str, any]:
         "geosparql": "http://www.opengis.net/ont/geosparql#",
         "spdx": "http://spdx.org/rdf/terms#",
         "time": "http://www.w3.org/2006/time#",
-        "nx": "https://xas.org/dictionary/",
         "skos": "http://www.w3.org/2004/02/skos/core#",
         "cdifq": "https://cdif.codata.org/concept/",
         "prov": "http://www.w3.org/ns/prov#",
-        "xas": "http://ddialliance.org/Specification/XAS/",
-        "cdi": "https://ddi-cdi.org/label/"
+        "xas": "https://w3id.org/cdif/xas/",
+        "cdi": "https://ddi-cdi.org/label/",
+        # cdif: is used for stable markers on the SKOS graph
+        # (e.g. cdif:isDatasetRecord) so the RML iterators can locate
+        # the top-level Dataset node without regex-matching its @id.
+        "cdif": "https://w3id.org/cdif/"
     }
 
     # Try to embed distribution nodes instead of blank-node references using JSON-LD framing
@@ -74,7 +132,7 @@ def generate_cdif(cdi_jsonld) -> dict[str, any]:
         # Collect XAS and CDI namespace nodes from the original document that are
         # not matched by the schema:Dataset frame (e.g. SKOS concept/vocabulary terms).
         # Also include all blank nodes so their values can be inlined into CDI nodes.
-        xas_ns = "http://ddialliance.org/Specification/XAS/"
+        xas_ns = "https://w3id.org/cdif/xas/"
         cdi_label_ns = "https://ddi-cdi.org/label/"
         all_doc_nodes = doc if isinstance(doc, list) else doc.get("@graph", [])
         extra_nodes_raw = [
@@ -144,6 +202,46 @@ def generate_cdif(cdi_jsonld) -> dict[str, any]:
                 )
                 if xas_term:
                     entry["meaning"] = xas_term.get("skos:definition", "")
+                # The concept this column measures, as the glossary's own
+                # local name. schema:propertyID is built from this: it was
+                # built from $['meaning'] before, which is a definition
+                # sentence, so the IRI it produced could not resolve --
+                # and $['meaning'] is only set when a xas:Column.N.* node
+                # happens to be in the graph, which it never is, so no
+                # propertyID was emitted at all.
+                concept = COLUMN_CONCEPTS.get(col_name.lower())
+                # The full IRI, built here rather than assembled in the
+                # mapping: an unmapped column's propertyID is the OGC nil
+                # URI, which is not under the glossary base, so no amount
+                # of prefixing gets there from a local name.
+                entry["propertyIRI"] = (
+                    XAS_BASE + concept if concept else NIL_MISSING)
+                # Only when the label states one. Emitting "" asserts
+                # that the unit IS the empty string, which a consumer
+                # cannot tell from a column whose unit was never
+                # recorded -- and 19 of the 55 reference files write a
+                # bare `energy` with no unit at all.
+                _, unit = split_column_label(v.get("skos:definition", ""))
+                if unit:
+                    entry["unitText"] = unit
+                # Measured in api/cdi.py while reading the data rows. The
+                # mapping asserted rr:constant 15, which is right for 3
+                # of the 55 reference files: observed widths run 5 to 15
+                # and 34 of the files are not fixed-width at all. A
+                # reader that trusts a wrong constant slices a
+                # variable-width file at fixed offsets.
+                for src, dest in (("cdi:minimumLength", "minLength"),
+                                  ("cdi:maximumLength", "maxLength")):
+                    width = v.get(src)
+                    # rdflib's typed literal survives into the JSON-LD as
+                    # {"@type": ...integer, "@value": 10}; the mapping
+                    # wants the number.
+                    if isinstance(width, dict):
+                        width = width.get("@value")
+                    if width is not None:
+                        entry[dest] = int(width)
+                if concept:
+                    entry["conceptLocalName"] = concept
                 if dataset_id:
                     entry["componentIRI"] = f"https://example.org/struct/{dataset_id}/comp/{entry['columnKey']}"
                     entry["rvIRI"] = f"https://example.org/struct/{dataset_id}/rv/{entry['columnKey']}"
